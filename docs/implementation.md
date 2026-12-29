@@ -37,6 +37,7 @@ Bếp và Quản lý lập/sửa phiếu kiểm kê nháp; Quản lý xác nhậ
 - `POST /stock-receipts` và `POST /stock-issues` dùng `request_id` để gửi lại an toàn. Lưu phiếu và cập nhật tồn diễn ra trong một giao dịch.
 - Có thể tạo mã giảm giá bằng `POST /vouchers` với tài khoản Quản lý. Trường bắt buộc gồm `code`, `discount_type` (`FIXED` hoặc `PERCENT`), `discount_value` dạng chuỗi, `valid_from`, `valid_until` dạng ISO có múi giờ. `min_subtotal` là số tiền hàng tối thiểu, mặc định bằng 0.
 - Báo cáo nhận `from` và `to` theo định dạng `YYYY-MM-DD`, tính từ ngày đầu đến trước ngày cuối theo giờ Việt Nam. `group` nhận `day`, `week` hoặc `month`.
+- `GET /api/invoices` giữ query `code` và hỗ trợ lọc kết hợp `from`, `to` (ngày thanh toán `YYYY-MM-DD`, tính trọn ngày theo `Asia/Ho_Chi_Minh`), `payment_method` (`CASH`, `QR`, `CARD`) và `table_number`. Mã hóa đơn và số bàn được tìm theo chuỗi con không phân biệt hoa thường; chỉ Thu ngân và Quản lý được tra cứu.
 - Migration có thêm các trường nhận diện lần gửi lại trong `orders` và `invoices`, cùng khóa xem trước hóa đơn. Các trường này bổ sung cho lược đồ trong tài liệu thiết kế.
 
 ## In hóa đơn qua trình duyệt (RH-10, phạm vi bàn giao RH-13)

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, currency, dateTime, request, useData } from './api';
-import type { Invoice, OrderItem, Quote, Table } from './types';
+import type { Invoice, InvoiceSummary, OrderItem, Quote, Table } from './types';
 import { Icon } from './icons';
 import { Bill, InvoiceReceipt } from './receipt';
-import { DataState, Feedback, Field, FilterChips, formValues, Grid, HeaderActions, Panel, useAction, type ScreenProps } from './ui';
+import { DataState, Feedback, Field, FilterChips, Grid, HeaderActions, Panel, useAction, type ScreenProps } from './ui';
 
 type PendingConfirmation = {
   key: string;
@@ -30,6 +30,16 @@ type UncertainCheckout = {
   notice: string;
   confirmation: PendingConfirmation;
 };
+
+type InvoiceFilters = { code: string; table_number: string; from: string; to: string; payment_method: string };
+const EMPTY_INVOICE_FILTERS: InvoiceFilters = { code: '', table_number: '', from: '', to: '', payment_method: '' };
+
+function invoiceHistoryPath(filters: InvoiceFilters) {
+  const params = new URLSearchParams();
+  for (const [key,value] of Object.entries(filters)) if (value) params.set(key,value);
+  const query = params.toString();
+  return query ? `/invoices?${query}` : '/invoices';
+}
 
 export function Cashier({refresh,reload}: ScreenProps) {
   const tables=useData<Table[]>('/tables',refresh);
@@ -226,15 +236,32 @@ function Checkout({visit,tableNumber,capacity,pending,refresh,reload,onPaid,onBu
 }
 
 function InvoiceHistory({refresh,reload,open,checkoutBusy}: ScreenProps & {open:(invoice:Invoice)=>void;checkoutBusy:boolean}) {
-  const [code,setCode]=useState('');
-  const history=useData<Invoice[]>(`/invoices?code=${encodeURIComponent(code)}`,refresh);
+  const [filters,setFilters]=useState<InvoiceFilters>({...EMPTY_INVOICE_FILTERS});
+  const [appliedFilters,setAppliedFilters]=useState<InvoiceFilters>({...EMPTY_INVOICE_FILTERS});
+  const history=useData<InvoiceSummary[]>(invoiceHistoryPath(appliedFilters),refresh);
   const action=useAction(reload);
   return <Panel title="Hóa đơn đã thanh toán" description="Tra cứu và mở lại hóa đơn đã lưu.">
     <Feedback busy={action.busy} error={action.error}/>
-    <form className="fields" onSubmit={(e)=>{e.preventDefault();setCode(formValues(e.currentTarget).code.trim());}}>
-      <Field label="Mã hóa đơn"><input name="code" maxLength={32}/></Field><button className="secondary">Tra cứu</button>
+    <form className="fields invoice-filters" onSubmit={(e)=>{e.preventDefault();setAppliedFilters({...filters});}}>
+      <Field label="Từ ngày thanh toán"><input name="from" type="date" value={filters.from}
+        onChange={(e)=>setFilters((current)=>({...current,from:e.target.value}))}/></Field>
+      <Field label="Đến ngày thanh toán"><input name="to" type="date" value={filters.to}
+        onChange={(e)=>setFilters((current)=>({...current,to:e.target.value}))}/></Field>
+      <Field label="Phương thức thanh toán"><select name="payment_method" value={filters.payment_method}
+        onChange={(e)=>setFilters((current)=>({...current,payment_method:e.target.value}))}>
+        <option value="">Tất cả</option><option value="CASH">Tiền mặt</option><option value="QR">QR</option><option value="CARD">Thẻ</option>
+      </select></Field>
+      <Field label="Mã hóa đơn"><input name="code" value={filters.code} maxLength={32}
+        onChange={(e)=>setFilters((current)=>({...current,code:e.target.value}))}/></Field>
+      <Field label="Số bàn"><input name="table_number" value={filters.table_number} maxLength={16}
+        onChange={(e)=>setFilters((current)=>({...current,table_number:e.target.value}))}/></Field>
+      <button className="secondary" type="submit">Tra cứu</button>
+      <button className="secondary" type="button" onClick={()=>{
+        setFilters({...EMPTY_INVOICE_FILTERS});setAppliedFilters({...EMPTY_INVOICE_FILTERS});
+      }}>Xóa bộ lọc</button>
     </form>
-    <Grid source={history} columns={['Mã','Bàn','Thanh toán','Tổng tiền','']} rows={(history?.value ?? []).map((invoice)=>[
+    <Grid source={history} emptyMessage="Không có hóa đơn phù hợp với bộ lọc."
+      columns={['Mã','Bàn','Thanh toán','Tổng tiền','']} rows={(history?.value ?? []).map((invoice)=>[
       invoice.code,invoice.table_number,dateTime(invoice.paid_at),currency(invoice.total_amount),
       <button type="button" className="secondary" disabled={action.busy || checkoutBusy} onClick={()=>void action.run(async()=>{
         open(await request<Invoice>(`/invoices/${invoice.id}`));

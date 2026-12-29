@@ -1,8 +1,49 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { dateKey } from '../apps/web/src/date-time.js';
 import { seedRestaurant } from './ui-fixtures.js';
 import { setupWebTest } from './web-support.js';
+
+test('POS lọc lịch sử hóa đơn, hiển thị đang tải và rỗng, xóa bộ lọc', async (t) => {
+  const ui = await setupWebTest(t);
+  const f = await seedRestaurant(ui.api);
+  let release!: () => void, started = false;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  try {
+    await ui.mount(f.sessions.cashier, async (request) => {
+      if (request.url.pathname === '/api/invoices' && request.url.searchParams.has('code')) {
+        started = true;
+        await gate;
+      }
+      return request.next();
+    });
+    await ui.waitFor(() => ui.container.querySelector('.connection.online') !== null);
+    await ui.click('Tra cứu hóa đơn');
+    await ui.waitFor(() => ui.container.textContent?.includes(f.invoice.code) === true);
+    await ui.fill('Từ ngày thanh toán', dateKey(f.invoice.paid_at));
+    await ui.fill('Đến ngày thanh toán', dateKey(f.invoice.paid_at));
+    await ui.fill('Phương thức thanh toán', 'CASH');
+    await ui.fill('Mã hóa đơn', f.invoice.code.slice(-6).toLowerCase());
+    await ui.fill('Số bàn', 'B0');
+    await ui.click('Tra cứu');
+    await ui.waitFor(() => started);
+    assert.match(ui.container.querySelector('.notice.loading')?.textContent ?? '', /Đang tải dữ liệu/);
+    release();
+    await ui.waitFor(() => ui.container.querySelectorAll('tbody tr').length === 1);
+
+    await ui.fill('Mã hóa đơn', 'khong-co-hoa-don');
+    await ui.click('Tra cứu');
+    await ui.waitFor(() => ui.container.querySelector('.empty')?.textContent === 'Không có hóa đơn phù hợp với bộ lọc.');
+    await ui.click('Xóa bộ lọc');
+    await ui.waitFor(() => ui.container.querySelectorAll('tbody tr').length === 1);
+    for (const label of ['Từ ngày thanh toán', 'Đến ngày thanh toán', 'Phương thức thanh toán', 'Mã hóa đơn', 'Số bàn']) {
+      assert.equal(ui.field(label).value, '');
+    }
+  } finally {
+    release();
+  }
+});
 
 test('POS hiển thị voucher đã lưu khi tra cứu, hỗ trợ hóa đơn cũ và in từ nội dung đang mở', async (t) => {
   const ui = await setupWebTest(t);

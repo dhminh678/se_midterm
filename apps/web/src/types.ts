@@ -58,6 +58,15 @@ export type OrderItem = {
 };
 
 export type InvoiceLine = { item_name: string; quantity: number; unit_price: string };
+export type PaymentMethod = 'CASH' | 'QR' | 'CARD';
+export type InvoiceSummary = {
+  id: string;
+  code: string;
+  table_number: string;
+  total_amount: string;
+  payment_method: PaymentMethod;
+  paid_at: string;
+};
 export type InvoiceAmounts = {
   table_number: string;
   items: InvoiceLine[];
@@ -70,7 +79,7 @@ export type Invoice = InvoiceAmounts & {
   id: string;
   code: string;
   paid_at: string;
-  payment_method: string;
+  payment_method: PaymentMethod;
   cash_received: string | null;
   voucher_code?: string | null;
 };

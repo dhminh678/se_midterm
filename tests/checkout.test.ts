@@ -169,6 +169,53 @@ test('Checkout · xác nhận thanh toán, kiểm tra quote_key, confirm_pending
   await api('/invoices', 403, waiterToken);
 });
 
+test('Checkout · tra cứu hóa đơn theo bộ lọc kết hợp, giờ Việt Nam và dữ liệu không hợp lệ', async (t) => {
+  const { api, managerToken, waiterToken, cashierToken, table, item, visit: firstVisit } = await prepareCheckoutContext(t);
+  const settle = async (tableId: string, paymentMethod: 'CASH' | 'QR' | 'CARD', existingVisitId?: string) => {
+    const visit = existingVisitId ? { id: existingVisitId } : await api(`/tables/${tableId}/visits`, 201, waiterToken, { guest_count: 2 });
+    await api(`/visits/${visit.id}/orders`, 201, waiterToken, {
+      request_id: randomUUID(), send: true, items: [{ menu_item_id: item.id, quantity: 1 }],
+    });
+    const quote = await api(`/visits/${visit.id}/invoice-preview`, 200, cashierToken, {});
+    return api<{ id: string; code: string }>(`/visits/${visit.id}/checkout`, 201, cashierToken, {
+      quote_key: quote.quote_key, request_id: randomUUID(), payment_method: paymentMethod,
+      ...(paymentMethod === 'CASH' ? { cash_received: quote.total_amount } : {}), confirm_pending: true,
+    });
+  };
+  const settleTable = async (tableNumber: string, paymentMethod: 'CASH' | 'QR' | 'CARD') => {
+    const extraTable = await api('/tables', 201, managerToken, { table_number: tableNumber, capacity: 4 });
+    return settle(extraTable.id, paymentMethod);
+  };
+  const cashInvoice = await settle(table.id, 'CASH', firstVisit.id);
+  const qrInvoice = await settleTable('B02', 'QR');
+  await settleTable('B03', 'CARD');
+
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  const offsetDate = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+  assert.equal((await api('/invoices', 200, cashierToken)).length, 3);
+  assert.equal((await api(`/invoices?from=${today}`, 200, cashierToken)).length, 3);
+  assert.equal((await api(`/invoices?to=${today}`, 200, cashierToken)).length, 3);
+  assert.equal((await api(`/invoices?from=${today}&to=${today}`, 200, cashierToken)).length, 3);
+  assert.equal((await api(`/invoices?from=${offsetDate(1)}`, 200, cashierToken)).length, 0);
+  assert.equal((await api(`/invoices?to=${offsetDate(-1)}`, 200, cashierToken)).length, 0);
+  assert.equal((await api('/invoices?payment_method=QR', 200, cashierToken))[0].code, qrInvoice.code);
+  assert.equal((await api('/invoices?table_number=b0', 200, cashierToken)).length, 3);
+  assert.equal((await api(`/invoices?code=${cashInvoice.code.slice(-6).toLowerCase()}`, 200, cashierToken))[0].code, cashInvoice.code);
+  const combined = await api(`/invoices?from=${today}&to=${today}&payment_method=QR&code=${qrInvoice.code.slice(-5).toLowerCase()}&table_number=b0`,
+    200, cashierToken);
+  assert.equal(combined.length, 1);
+  assert.equal(combined[0].id, qrInvoice.id);
+  assert.equal((await api('/invoices?code=', 200, cashierToken)).length, 3);
+  await api(`/invoices?from=${offsetDate(1)}&to=${today}`, 400, cashierToken);
+  await api('/invoices?from=2025-02-30', 400, cashierToken);
+  await api('/invoices?payment_method=TRANSFER', 400, cashierToken);
+  await api(`/invoices?code=${'a'.repeat(33)}`, 400, cashierToken);
+  await api('/invoices', 200, managerToken);
+  await api('/invoices', 403, waiterToken);
+});
+
 test('Checkout · quản lý danh sách voucher, phân quyền và áp dụng tại POS', async (t) => {
   const { api, db, managerToken, waiterToken, chefToken, cashierToken, item, visit } = await prepareCheckoutContext(t);
 

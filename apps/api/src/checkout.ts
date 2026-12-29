@@ -133,11 +133,25 @@ export function checkoutRoutes(db: Database, publish: Publish) {
     res.status(result.created ? 201 : 200).json(result.invoice);
   });
   router.get('/invoices', permit('CASHIER','MANAGER'), async (req,res) => {
-    const code = z.string().trim().max(32).parse(req.query.code ?? '');
+    const filters = z.object({
+      code: z.string().trim().max(32).optional().default(''),
+      table_number: z.string().trim().max(16).optional().default(''),
+      from: z.iso.date().optional(),
+      to: z.iso.date().optional(),
+      payment_method: z.enum(['CASH','QR','CARD']).optional(),
+    }).refine(({ from, to }) => !from || !to || from <= to, {
+      path: ['to'],
+      message: 'Ngày đến phải bằng hoặc sau ngày bắt đầu',
+    }).parse(req.query);
     res.json((await db.query(`
       SELECT id,code,table_number,total_amount,payment_method,paid_at FROM invoices
-      WHERE $1='' OR code=$1 ORDER BY paid_at DESC,id DESC LIMIT 100
-    `, [code.toUpperCase()])).rows);
+      WHERE ($1='' OR strpos(lower(code),lower($1))>0)
+        AND ($2='' OR strpos(lower(table_number),lower($2))>0)
+        AND ($3::date IS NULL OR paid_at >= $3::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
+        AND ($4::date IS NULL OR paid_at < ($4::date + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
+        AND ($5::text IS NULL OR payment_method=$5)
+      ORDER BY paid_at DESC,id DESC LIMIT 100
+    `, [filters.code, filters.table_number, filters.from ?? null, filters.to ?? null, filters.payment_method ?? null])).rows);
   });
   router.get('/invoices/:id', permit('CASHIER','MANAGER'), async (req,res) => {
     res.json(await getInvoice(db,id.parse(req.params.id)));
