@@ -10,6 +10,52 @@ const vietnamCalendar = new Intl.DateTimeFormat('en-CA', {
 });
 const vietnamDay = (value: string) => vietnamCalendar.format(new Date(value));
 
+const MAX_RESERVATION_SEARCH_LENGTH = 100;
+
+const emptyToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const reservationStatusFilter = z.enum(['ACTIVE', 'EXPIRED', 'SEATED', 'CANCELLED']);
+
+const reservationFilterQuery = z.object({
+  table_id: z.preprocess(emptyToUndefined, id.optional()),
+  from: z.preprocess(
+    emptyToUndefined,
+    z.iso.date('Ngày bắt đầu không hợp lệ (dùng YYYY-MM-DD)').optional(),
+  ),
+  to: z.preprocess(
+    emptyToUndefined,
+    z.iso.date('Ngày kết thúc không hợp lệ (dùng YYYY-MM-DD)').optional(),
+  ),
+  status: z.preprocess(
+    emptyToUndefined,
+    reservationStatusFilter.optional(),
+  ),
+  q: z.preprocess(
+    emptyToUndefined,
+    z.string()
+      .trim()
+      .max(MAX_RESERVATION_SEARCH_LENGTH, `Từ khóa tối đa ${MAX_RESERVATION_SEARCH_LENGTH} ký tự`)
+      .optional(),
+  ),
+});
+
+function escapeLike(value: string) {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+function getReservationFilterError(
+  error: z.ZodError<z.infer<typeof reservationFilterQuery>>,
+) {
+  const flat = z.flattenError(error).fieldErrors;
+  if (flat.from?.length) return 'Từ ngày không hợp lệ. Dùng định dạng YYYY-MM-DD';
+  if (flat.to?.length) return 'Đến ngày không hợp lệ. Dùng định dạng YYYY-MM-DD';
+  if (flat.status?.length) return 'Trạng thái lọc không hợp lệ';
+  if (flat.q?.length) return `Từ khóa tìm kiếm tối đa ${MAX_RESERVATION_SEARCH_LENGTH} ký tự`;
+  if (flat.table_id?.length) return 'Mã bàn không hợp lệ';
+  return 'Bộ lọc đặt bàn chưa hợp lệ';
+}
+
 export async function lockTable(tx: Connection, tableId: string) {
   return requireRow((await tx.query('SELECT * FROM dining_tables WHERE id=$1 FOR UPDATE', [tableId])).rows[0], 'Không tìm thấy bàn');
 }
@@ -76,12 +122,56 @@ export function tableRoutes(db: Database, publish: Publish) {
       throw new HttpError(400, 'Khoảng thời gian đặt bàn không hợp lệ');
     }
   }
-  router.get('/reservations', front, async (req,res) => {
-    const tableId = id.optional().parse(req.query.table_id);
-    res.json((await db.query(`
-      SELECT r.*,t.table_number FROM reservations r JOIN dining_tables t ON t.id=r.table_id
-      WHERE ($1::bigint IS NULL OR r.table_id=$1) ORDER BY r.starts_at DESC,r.id DESC LIMIT 100
-    `, [tableId])).rows);
+  router.get('/reservations', front, async (req, res) => {
+    const parsed = reservationFilterQuery.safeParse(req.query);
+    if (!parsed.success) {
+      throw new HttpError(400, getReservationFilterError(parsed.error));
+    }
+    const { table_id: tableId, from, to, status, q } = parsed.data;
+    if (from && to && from > to) {
+      throw new HttpError(400, 'Từ ngày không được lớn hơn đến ngày');
+    }
+
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    const pushParam = (value: unknown) => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+
+    if (tableId) {
+      conditions.push(`r.table_id = ${pushParam(tableId)}::bigint`);
+    }
+    if (from) {
+      conditions.push(`r.starts_at >= (${pushParam(from)}::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')`);
+    }
+    if (to) {
+      conditions.push(`r.starts_at < ((${pushParam(to)}::date + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')`);
+    }
+    if (status === 'ACTIVE') {
+      conditions.push("r.status = 'ACTIVE' AND r.ends_at > now()");
+    } else if (status === 'EXPIRED') {
+      conditions.push("r.status = 'ACTIVE' AND r.ends_at <= now()");
+    } else if (status === 'SEATED' || status === 'CANCELLED') {
+      conditions.push(`r.status = ${pushParam(status)}`);
+    }
+    if (q) {
+      const pattern = `%${escapeLike(q)}%`;
+      const p = pushParam(pattern);
+      conditions.push(`(r.guest_name ILIKE ${p} ESCAPE '\\' OR r.guest_phone ILIKE ${p} ESCAPE '\\')`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const { rows } = await db.query(
+      `SELECT r.*, t.table_number
+      FROM reservations r
+      JOIN dining_tables t ON t.id = r.table_id
+      ${whereClause}
+      ORDER BY r.starts_at DESC, r.id DESC
+      LIMIT 100`,
+      params,
+    );
+    res.json(rows);
   });
   router.post('/reservations', front, async (req,res) => {
     const b = reservation.parse(req.body);

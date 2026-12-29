@@ -38,6 +38,7 @@ export type Booking = {
   status: string;
   note: string | null;
 };
+export type ReservationStatus = 'ACTIVE' | 'EXPIRED' | 'SEATED' | 'CANCELLED';
 export type OrderItem = {
   category_id?: string;
   category?: string;
