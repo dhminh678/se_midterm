@@ -216,6 +216,59 @@ test('Checkout · tra cứu hóa đơn theo bộ lọc kết hợp, giờ Việt
   await api('/invoices', 403, waiterToken);
 });
 
+test('Checkout · tra cứu hóa đơn ở ranh giới ngày Việt Nam, ký tự đặc biệt và trước giới hạn 100', async (t) => {
+  const { api, db, managerToken, waiterToken, cashierToken, table } = await prepareCheckoutContext(t);
+  const cashier = await api<{ id: string }>('/auth/me', 200, cashierToken);
+  const waiter = await api<{ id: string }>('/auth/me', 200, waiterToken);
+  const insertInvoice = async (code: string, tableNumber: string, paidAt: string) => {
+    const visit = (await db.query<{ id: string }>(
+      'INSERT INTO table_visits(table_id, guest_count, opened_by, opened_at, closed_at) VALUES($1, 1, $2, $3, $3) RETURNING id',
+      [table.id, waiter.id, paidAt],
+    )).rows[0];
+    return (await db.query<{ id: string }>(`
+      INSERT INTO invoices(code, visit_id, table_number, subtotal, payment_method, paid_at, paid_by, checkout_request_id, quote_key)
+      VALUES($1, $2, $3, 100, 'QR', $4, $5, $6, $7) RETURNING id
+    `, [code, visit.id, tableNumber, paidAt, cashier.id, randomUUID(), 'a'.repeat(64)])).rows[0];
+  };
+
+  const beforeMidnight = await insertInvoice('HD-BOUNDARY-BEFORE', 'B01', '2026-05-01T16:59:59Z');
+  await insertInvoice('HD-BOUNDARY-AFTER', 'B01', '2026-05-01T17:00:00Z');
+  const boundary = await api<{ id: string }[]>('/invoices?from=2026-05-01&to=2026-05-01', 200, cashierToken);
+  assert.deepEqual(boundary.map((invoice) => invoice.id), [beforeMidnight.id]);
+
+  for (const char of ['%', '_', '\\']) {
+    await insertInvoice(`HD-CODE${char}MATCH`, 'B01', '2026-05-03T00:00:00Z');
+    await insertInvoice(`HD-CODE-OTHER-${char.charCodeAt(0)}`, `T${char}01`, '2026-05-03T00:00:00Z');
+  }
+  for (const char of ['%', '_', '\\']) {
+    const query = new URLSearchParams({ code: char });
+    const codeMatches = await api<{ code: string }[]>(`/invoices?${query}`, 200, cashierToken);
+    assert.deepEqual(codeMatches.map((invoice) => invoice.code), [`HD-CODE${char}MATCH`]);
+    const tableMatches = await api<{ table_number: string }[]>(`/invoices?${new URLSearchParams({ table_number: char })}`, 200, cashierToken);
+    assert.deepEqual(tableMatches.map((invoice) => invoice.table_number), [`T${char}01`]);
+  }
+
+  await db.query(`
+    WITH visits AS (
+      INSERT INTO table_visits(table_id, guest_count, opened_by, opened_at, closed_at)
+      SELECT $1, 1, $2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+      FROM generate_series(1, 101)
+      RETURNING id
+    ), numbered AS (
+      SELECT id, row_number() OVER (ORDER BY id) AS n FROM visits
+    )
+    INSERT INTO invoices(code, visit_id, table_number, subtotal, payment_method, paid_at, paid_by, checkout_request_id, quote_key)
+    SELECT CASE WHEN n=1 THEN 'HD-LIMIT-TARGET' ELSE 'HD-LIMIT-OTHER-' || n END,
+      id, 'B01', 100, 'QR',
+      CASE WHEN n=1 THEN '2000-01-01T00:00:00Z'::timestamptz ELSE '2026-12-31T00:00:00Z'::timestamptz END,
+      $2, ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, repeat('a', 64)
+    FROM numbered
+  `, [table.id, cashier.id]);
+  const limitTarget = await api<{ code: string }[]>('/invoices?code=LIMIT-TARGET', 200, cashierToken);
+  assert.deepEqual(limitTarget.map((invoice) => invoice.code), ['HD-LIMIT-TARGET']);
+  await api('/invoices', 200, managerToken);
+});
+
 test('Checkout · quản lý danh sách voucher, phân quyền và áp dụng tại POS', async (t) => {
   const { api, db, managerToken, waiterToken, chefToken, cashierToken, item, visit } = await prepareCheckoutContext(t);
 

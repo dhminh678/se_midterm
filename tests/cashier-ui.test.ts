@@ -45,6 +45,31 @@ test('POS lọc lịch sử hóa đơn, hiển thị đang tải và rỗng, xó
   }
 });
 
+test('POS gửi lại tra cứu hóa đơn khi request trước thất bại với cùng bộ lọc', async (t) => {
+  const ui = await setupWebTest(t);
+  const f = await seedRestaurant(ui.api);
+  let attempts = 0;
+  await ui.mount(f.sessions.cashier, async (request) => {
+    if (request.url.pathname === '/api/invoices' && request.url.searchParams.has('code')) {
+      attempts++;
+      if (attempts === 1) {
+        return new Response(JSON.stringify({ error: 'Simulated network failure' }), {
+          status: 503, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+    return request.next();
+  });
+  await ui.waitFor(() => ui.container.querySelector('.connection.online') !== null);
+  await ui.click('Tra cứu hóa đơn');
+  await ui.fill('Mã hóa đơn', f.invoice.code);
+  await ui.click('Tra cứu');
+  await ui.waitFor(() => ui.container.querySelector('[role="alert"]')?.textContent?.includes('Simulated network failure') === true);
+  await ui.click('Tra cứu');
+  await ui.waitFor(() => ui.container.querySelectorAll('tbody tr').length === 1);
+  assert.equal(attempts, 2);
+});
+
 test('POS hiển thị voucher đã lưu khi tra cứu, hỗ trợ hóa đơn cũ và in từ nội dung đang mở', async (t) => {
   const ui = await setupWebTest(t);
   const f = await seedRestaurant(ui.api);

@@ -238,11 +238,14 @@ function Checkout({visit,tableNumber,capacity,pending,refresh,reload,onPaid,onBu
 function InvoiceHistory({refresh,reload,open,checkoutBusy}: ScreenProps & {open:(invoice:Invoice)=>void;checkoutBusy:boolean}) {
   const [filters,setFilters]=useState<InvoiceFilters>({...EMPTY_INVOICE_FILTERS});
   const [appliedFilters,setAppliedFilters]=useState<InvoiceFilters>({...EMPTY_INVOICE_FILTERS});
-  const history=useData<InvoiceSummary[]>(invoiceHistoryPath(appliedFilters),refresh);
+  const [searchAttempt,setSearchAttempt]=useState(0);
+  const history=useData<InvoiceSummary[]>(invoiceHistoryPath(appliedFilters),refresh+searchAttempt);
   const action=useAction(reload);
   return <Panel title="Hóa đơn đã thanh toán" description="Tra cứu và mở lại hóa đơn đã lưu.">
     <Feedback busy={action.busy} error={action.error}/>
-    <form className="fields invoice-filters" onSubmit={(e)=>{e.preventDefault();setAppliedFilters({...filters});}}>
+    <form className="fields invoice-filters" onSubmit={(e)=>{
+      e.preventDefault();setAppliedFilters({...filters});setSearchAttempt((attempt)=>attempt+1);
+    }}>
       <Field label="Từ ngày thanh toán"><input name="from" type="date" value={filters.from}
         onChange={(e)=>setFilters((current)=>({...current,from:e.target.value}))}/></Field>
       <Field label="Đến ngày thanh toán"><input name="to" type="date" value={filters.to}
@@ -258,6 +261,7 @@ function InvoiceHistory({refresh,reload,open,checkoutBusy}: ScreenProps & {open:
       <button className="secondary" type="submit">Tra cứu</button>
       <button className="secondary" type="button" onClick={()=>{
         setFilters({...EMPTY_INVOICE_FILTERS});setAppliedFilters({...EMPTY_INVOICE_FILTERS});
+        setSearchAttempt((attempt)=>attempt+1);
       }}>Xóa bộ lọc</button>
     </form>
     <Grid source={history} emptyMessage="Không có hóa đơn phù hợp với bộ lọc."
