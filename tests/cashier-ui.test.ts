@@ -53,9 +53,7 @@ test('POS gửi lại tra cứu hóa đơn khi request trước thất bại v�
     if (request.url.pathname === '/api/invoices' && request.url.searchParams.has('code')) {
       attempts++;
       if (attempts === 1) {
-        return new Response(JSON.stringify({ error: 'Simulated network failure' }), {
-          status: 503, headers: { 'Content-Type': 'application/json' },
-        });
+        throw new TypeError('Failed to fetch');
       }
     }
     return request.next();
@@ -64,7 +62,7 @@ test('POS gửi lại tra cứu hóa đơn khi request trước thất bại v�
   await ui.click('Tra cứu hóa đơn');
   await ui.fill('Mã hóa đơn', f.invoice.code);
   await ui.click('Tra cứu');
-  await ui.waitFor(() => ui.container.querySelector('[role="alert"]')?.textContent?.includes('Simulated network failure') === true);
+  await ui.waitFor(() => ui.container.querySelector('[role="alert"]')?.textContent?.includes('Failed to fetch') === true);
   await ui.click('Tra cứu');
   await ui.waitFor(() => ui.container.querySelectorAll('tbody tr').length === 1);
   assert.equal(attempts, 2);
